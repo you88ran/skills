@@ -1,0 +1,63 @@
+得到大脑连接验证方法（getnote-verify skill 沉淀 v1.1）
+
+一句话
+
+验证 GetNote OpenAPI 是否打通，只需 2 个只读调用：知识库列表、笔记列表，任一返回 success:true 即连通。
+
+凭证（各 profile .env，必须成对）
+
+- GETNOTE_API_KEY = gk_live_xxx（完整 key，含 clientId）
+- GETNOTE_CLIENT_ID = cli_xxx（X-Client-ID 头的值）
+- Base URL: [https://openapi.biji.com](https://openapi.biji.com)
+
+鉴权头（实测正确格式）
+
+Authorization: Bearer 
+X-Client-ID: 
+Content-Type: application/json
+实测必须带 Bearer 前缀（部分旧资料写不带，以实测为准）。
+
+验证命令（只读，安全）
+
+curl -s '[https://openapi.biji.com/open/api/v1/resource/knowledge/list](https://openapi.biji.com/open/api/v1/resource/knowledge/list)' -H "Authorization: Bearer $GETNOTE_API_KEY" -H "X-Client-ID:$GETNOTE_CLIENT_ID"
+返回 {"success":true,...} 即 OK。
+第二条：
+curl -s '[https://openapi.biji.com/open/api/v1/resource/note/list?page=1&page_size=3](https://openapi.biji.com/open/api/v1/resource/note/list?page=1&page_size=3)' -H "Authorization: Bearer $GETNOTE_API_KEY" -H "X-Client-ID:$GETNOTE_CLIENT_ID"
+
+失败诊断
+
+- 10004 / unauthorized：漏头、或不带 Bearer、或 key 与 client_id 不匹配
+- 域名写成 biji.com：必须用 openapi.biji.com
+- 新 profile 无 .env：复制 GETNOTE_API_KEY / GETNOTE_CLIENT_ID 到该 profile .env
+- Python urllib POST note/save 返 405 Method Not Allowed：urllib 与该接口不兼容，curl 同参数却成功 -> 写入类一律用 curl --data @file，别用 urllib
+
+写入实战坑（已踩）
+
+- 坑A：shell 嵌套构造 JSON body 会吞掉 content（笔记只有标题没内容）。正确做法：Python 把 payload 写成独立 JSON 文件，再 curl --data @file。
+- 坑B：Python urllib 调 note/save 偶发 405，curl 稳定成功。结论：写入类一律用 curl + 文件。
+- 坑C：测试笔记写完务必 /note/delete 清理（遵守 60s 限流先 sleep 再删），不留垃圾。
+
+写入类约束
+
+- 创建笔记间隔 >= 60 秒，否则报 10202 / HTTP 429
+- note/save 异步：返回 task_id（或直接返回 id），轮询 /note/task/progress 至 success
+- note/detail 新写后 1-2s 才有 note_type，轮询规避假阴性
+- 笔记 ID 是 int64，Python 原生支持；JS 上下文才需转字符串
+- 测试笔记写完务必 /note/delete 清理
+
+端点速查（来自 getnote_client.py，已核对）
+
+GET  /knowledge/list              知识库列表
+POST /knowledge/create            创建知识库
+GET  /knowledge/notes             某知识库笔记列表
+POST /knowledge/note/batch-add    笔记加入知识库(<=20)
+POST /note/save                   新建笔记(异步)
+GET  /note/list                   笔记列表(分页,去重)
+GET  /note/detail                 笔记详情
+POST /note/task/progress          异步任务进度
+POST /note/update                 更新笔记
+POST /note/delete                 删除笔记
+
+配套脚本
+
+getnote-verify/scripts/save_note_payload.py：生成 JSON payload 并打印可直接执行的 curl 命令（写笔记 + 加知识库 + 删旧）。
